@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+### Changed
+- Peer dependencies now require three-mesh-bvh v0.10.0 or higher, whose WebGPU utilities the WebGPU ProjectionGenerator uses.
+
 ## [0.0.11] - 2026.10.29
 ### Changed
 - Peer dependencies now require three.js r185 and three-mesh-bvh v0.9.17 or higher.

@@ -155,7 +155,7 @@ export class ProjectionGenerator {
 
 		// set up scene data
 		const bvhComputeData = new ProjectionGeneratorBVHComputeData( meshes );
-		bvhComputeData.update();
+		await bvhComputeData.update();
 		bvhComputeData.fns.collectEdgeOverlaps = bvhComputeData.getCollectEdgeOverlapsFn( {
 			overlapsStorage: overlapsStorage,
 			bufferPointersStorage: bufferPointersStorage,

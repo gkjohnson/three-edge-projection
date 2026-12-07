@@ -17,16 +17,17 @@ const edgeLineShapeStruct = new StructTypeNode( {
 	edgeIndex: 'uint',
 }, 'EdgeLineShape' );
 
-// Extended transform struct that adds a per-object "side" field for back-face
-// culling. Values: 0 = DoubleSide (no cull), 1 = FrontSide, -1 = BackSide.
-const projectionTransformStruct = new StructTypeNode( {
+// Extended object record struct that adds a per-object "side" field for back-face
+// culling after the base record's members. Values: 0 = DoubleSide (no cull),
+// 1 = FrontSide, -1 = BackSide.
+const projectionObjectRecordStruct = new StructTypeNode( {
 	matrixWorld: 'mat4x4f',
 	inverseMatrixWorld: 'mat4x4f',
 	visible: 'uint',
+	indexOffset: 'uint',
+	attributesOffset: 'uint',
 	side: 'int',
-	_alignment0: 'uint',
-	_alignment1: 'uint',
-}, 'ProjectionTransformStruct' );
+}, 'ProjectionObjectRecord' );
 
 // Projection-generator-specific BVHComputeData that only requires position
 // attributes and auto-generates missing BVHs.
@@ -40,21 +41,21 @@ export class ProjectionGeneratorBVHComputeData extends BVHComputeData {
 		} );
 
 		this.bvhMap = new Map();
-		this.structs.transform = projectionTransformStruct;
+		this.structs.objectRecord = projectionObjectRecordStruct;
 		this._sharedFns = null;
 		this._fns = null;
 
 	}
 
-	writeTransformData( info, premultiplyMatrix, writeOffset, targetBuffer ) {
+	writeObjectRecord( info, premultiplyMatrix, writeOffset, targetBuffer ) {
 
-		super.writeTransformData( info, premultiplyMatrix, writeOffset, targetBuffer );
+		super.writeObjectRecord( info, premultiplyMatrix, writeOffset, targetBuffer );
 
-		const { object, root } = info;
+		const { object, group } = info;
 		let material = object.material;
 		if ( Array.isArray( material ) ) {
 
-			material = material[ object.geometry.groups[ root ].materialIndex ];
+			material = material[ object.geometry.groups[ group ].materialIndex ];
 
 		}
 
@@ -74,13 +75,13 @@ export class ProjectionGeneratorBVHComputeData extends BVHComputeData {
 		}
 
 		const transformBufferU32 = new Uint32Array( targetBuffer );
-		transformBufferU32[ writeOffset * projectionTransformStruct.getLength() + 33 ] = sideValue;
+		transformBufferU32[ writeOffset * projectionObjectRecordStruct.getLength() + 35 ] = sideValue;
 
 	}
 
-	update() {
+	async update() {
 
-		super.update();
+		await super.update();
 		this.bvhMap.clear();
 		this._sharedFns = null;
 		this._fns = null;
@@ -102,7 +103,7 @@ export class ProjectionGeneratorBVHComputeData extends BVHComputeData {
 	// NOTE: pairsCountsStorage must be bound as array<atomic<u32>> (read_write storage).
 	getCollectEdgeOverlapsFn( { overlapsStorage, bufferPointersStorage, overflowFlagStorage } ) {
 
-		const { storage } = this;
+		const { storage, fns } = this;
 		const { DOUBLE_SIDE, BACK_SIDE, DIST_THRESHOLD } = overlapConstants;
 
 		const intersectsBoundsFn = wgslTagFn/* wgsl */`
@@ -161,16 +162,17 @@ export class ProjectionGeneratorBVHComputeData extends BVHComputeData {
 		`;
 
 		const transformShapeFn = wgslTagFn/* wgsl */`
-			fn transformShape( localShape: ptr<function, ${ edgeLineShapeStruct }>, objectIndex: u32 ) -> void {
+			fn transformShape( localShape: ptr<function, ${ edgeLineShapeStruct }>, objectIndex: u32 ) -> bool {
 
-				localShape.matrixWorld = ${ storage.transforms }[ objectIndex ].matrixWorld;
+				localShape.matrixWorld = ${ storage.objects }[ objectIndex ].matrixWorld;
 				localShape.objectIndex = objectIndex;
+				return true;
 
 			}
 		`;
 
 		const intersectRangeFn = wgslTagFn/* wgsl */`
-			fn traverseRange( shape: ${ edgeLineShapeStruct }, offset: u32, count: u32 ) -> bool {
+			fn traverseRange( shape: ${ edgeLineShapeStruct }, offset: u32, count: u32, indexOffset: u32, attributesOffset: u32 ) -> bool {
 
 				var tri: ${ TriWGSL.struct };
 				var line: ${ LineWGSL.struct };
@@ -181,18 +183,15 @@ export class ProjectionGeneratorBVHComputeData extends BVHComputeData {
 				let lineMaxY = max( line.start.y, line.end.y );
 
 				let matrixWorld = shape.matrixWorld;
-				let side = ${ storage.transforms }[ shape.objectIndex ].side;
+				let side = ${ storage.objects }[ shape.objectIndex ].side;
 				let inverted = determinant( matrixWorld ) < 0.0;
 
 				for ( var ti = offset; ti < offset + count; ti = ti + 1u ) {
 
-					let i0 = ${ storage.index }[ ti * 3u + 0u ];
-					let i1 = ${ storage.index }[ ti * 3u + 1u ];
-					let i2 = ${ storage.index }[ ti * 3u + 2u ];
-
-					let ta = matrixWorld * vec4f( ${ storage.attributes }[ i0 ].position.xyz, 1.0 );
-					let tb = matrixWorld * vec4f( ${ storage.attributes }[ i1 ].position.xyz, 1.0 );
-					let tc = matrixWorld * vec4f( ${ storage.attributes }[ i2 ].position.xyz, 1.0 );
+					let indices = ${ fns.getTriangleIndices }( ti, indexOffset );
+					let ta = matrixWorld * vec4f( ${ fns.getVertexPosition }( indices.x, attributesOffset ), 1.0 );
+					let tb = matrixWorld * vec4f( ${ fns.getVertexPosition }( indices.y, attributesOffset ), 1.0 );
+					let tc = matrixWorld * vec4f( ${ fns.getVertexPosition }( indices.z, attributesOffset ), 1.0 );
 					tri.a = ta.xyz / ta.w;
 					tri.b = tb.xyz / tb.w;
 					tri.c = tc.xyz / tc.w;
